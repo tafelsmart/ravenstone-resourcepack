@@ -9,8 +9,8 @@ dem Server in `plugins/SurvivalExtras/config.yml` eingetragen:
 ```yaml
 resourcepack:
   enabled: true
-  url: 'https://github.com/<owner>/<repo>/releases/download/<tag>/<datei>.zip'
-  sha1: '<sha1>'
+  url: 'https://github.com/tafelsmart/ravenstone-resourcepack/releases/download/v0.2.3-26.3/MTVehicles_Pack_v0.2.3_26.3.zip'
+  sha1: 'c6f39f94c16c73da8df3ab651f6adbc1d9ff5e66'
   prompt: '&7Fahrzeug-Texturen werden geladen...'
 ```
 
@@ -23,6 +23,10 @@ resourcepack:
 Größe 7 802 220 Byte. `pack.mcmeta` benutzt den seit 1.21.9 gültigen Bereich
 `min_format [46, 0]` / `max_format [97, 1]` — das Original stand auf
 `pack_format 46` (1.21.4) und wurde von 26.3 abgelehnt.
+
+**Pack erneuern:** `bash .tools/gh-publish/publish.sh` (GitHub-CLI `gh` nötig).
+Das Skript rechnet die SHA1 neu aus, ersetzt den Release-Anhang, prüft den
+Download auf HTTP 200 und trägt URL + SHA1 in beide SurvivalExtras-Configs ein.
 
 ## Warum nicht über `server.properties`?
 
