@@ -26,17 +26,22 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$ROOT/.tools/gh-publish"
 TOKEN_FILE="$ROOT/.tools/github-token.txt"
-ZIP="$ROOT/.tools/mtpacks/MTVehicles_Pack_v0.2.3_26.3.zip"
+ZIP="$ROOT/.tools/mtpacks/Ravenstone_Pack_v0.3.0_26.3.zip"
 PY="$ROOT/.tools/pyenv/Scripts/python.exe"
 
 REPO_NAME="${1:-ravenstone-resourcepack}"
 VISIBILITY="${2:-PUBLIC}"
-TAG="v0.2.3-26.3"
 
 log() { echo ">> $*"; }
 die() { echo "FEHLER: $*" >&2; exit 1; }
 
 [ -f "$ZIP" ] || die "ZIP fehlt: $ZIP"
+ZIP_NAME="$(basename "$ZIP")"
+if [[ "$ZIP_NAME" =~ _v([0-9]+\.[0-9]+\.[0-9]+)_([0-9]+\.[0-9]+)\.zip$ ]]; then
+  TAG="v${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+else
+  die "Release-Tag nicht aus Dateiname ableitbar: $ZIP_NAME"
+fi
 [ -x "$PY" ] || PY="$(command -v python || command -v python3)" || die "kein Python"
 
 SHA1="$("$PY" -c "import hashlib,sys;print(hashlib.sha1(open(sys.argv[1],'rb').read()).hexdigest())" "$ZIP")"
@@ -87,20 +92,21 @@ SLUG="$OWNER/$REPO_NAME"
 # --- 2. Repo + Commit -------------------------------------------------------
 cd "$HERE"
 [ -d .git ] || git init -q -b main
-git add README.md
+git add README.md publish.sh
 if git diff --cached --quiet; then
   log "README unveraendert, nichts zu committen"
 else
-  git commit -q -m "Ravenstone Resource Pack: 26.3-Paket (MTVehicles 2.5.9)"
+  git commit -q -m "Ravenstone Resource Pack: 26.3-Paket (PaperTubes 2.0 + MTVehicles 2.5.9)"
   log "Commit angelegt"
 fi
 
 if [ "$MODE" = "gh" ]; then
+  VIS_FLAG=$([ "$VISIBILITY" = "PRIVATE" ] && echo private || echo public)
   if gh repo view "$SLUG" >/dev/null 2>&1; then
     log "Repo $SLUG existiert bereits"
   else
-    gh repo create "$REPO_NAME" --public --description "Resource pack for the Ravenstone Minecraft server (Paper 26.3)" >/dev/null
-    log "Repo $SLUG angelegt (public)"
+    gh repo create "$REPO_NAME" "--$VIS_FLAG" --description "Resource pack for the Ravenstone Minecraft server (Paper 26.3)" >/dev/null
+    log "Repo $SLUG angelegt ($VIS_FLAG)"
   fi
   git remote remove origin >/dev/null 2>&1 || true
   git remote add origin "https://github.com/$SLUG.git"
@@ -112,7 +118,7 @@ else
   if [ "$CODE" = "404" ]; then
     VIS_FLAG=$([ "$VISIBILITY" = "PRIVATE" ] && echo private || echo public)
     curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
-      -d "{\"name\":\"$REPO_NAME\",\"private\":$([ "$VIS_FLAG" = private ] && echo true || echo false),\"description\":\"Resource pack for the Ravenstone Minecraft server (Paper 26.3)\",\"auto_init\":true}" \
+      -d "{\"name\":\"$REPO_NAME\",\"private\":$([ "$VIS_FLAG" = private ] && echo true || echo false),\"description\":\"Resource pack for the Ravenstone Minecraft server (Paper 26.3)\"}" \
       https://api.github.com/user/repos >/dev/null
     log "Repo $SLUG angelegt ($VIS_FLAG)"
   else
@@ -136,16 +142,19 @@ EOS
 fi
 
 # --- 3. Release mit der ZIP -------------------------------------------------
-RELEASE_URL="https://github.com/$SLUG/releases/download/$TAG/$(basename "$ZIP")"
+RELEASE_URL="https://github.com/$SLUG/releases/download/$TAG/$ZIP_NAME"
 if [ "$MODE" = "gh" ]; then
   if gh release view "$TAG" --repo "$SLUG" >/dev/null 2>&1; then
     log "Release $TAG existiert, ersetze den Anhang"
-    gh release delete-asset "$TAG" "$(basename "$ZIP")" --repo "$SLUG" -y >/dev/null 2>&1 || true
+    gh release delete-asset "$TAG" "$ZIP_NAME" --repo "$SLUG" -y >/dev/null 2>&1 || true
     gh release upload "$TAG" "$ZIP#" --repo "$SLUG" --clobber >/dev/null
   else
     gh release create "$TAG" "$ZIP" --repo "$SLUG" \
       --title "Ravenstone Resource Pack $TAG (Minecraft 1.21.4 - 26.3)" \
-      --notes "Fahrzeug-Texturen fuer MTVehicles 2.5.9.
+      --notes "Ein einziges Paket aus zwei Quellen:
+
+* MTVehicles 2.5.9 - Fahrzeug-Texturen (Namespace minecraft)
+* PaperTubes 2.0 - Rohrpost-Modelle und -Texturen (Namespace papertubes)
 
 pack.mcmeta: min_format [46, 0] / max_format [97, 1]
 Groesse: $SIZE Byte
@@ -160,21 +169,21 @@ else
   API="https://api.github.com/repos/$SLUG"
   if ! curl -fsS -H "Authorization: Bearer $TOKEN" "$API/releases/tags/$TAG" >/dev/null 2>&1; then
     curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
-      -d "{\"tag_name\":\"$TAG\",\"name\":\"Ravenstone Resource Pack $TAG (Minecraft 1.21.4 - 26.3)\",\"body\":\"Fahrzeug-Texturen fuer MTVehicles 2.5.9.\\n\\nSHA1: $SHA1\\nGroesse: $SIZE Byte\"}" \
+      -d "{\"tag_name\":\"$TAG\",\"name\":\"Ravenstone Resource Pack $TAG (Minecraft 1.21.4 - 26.3)\",\"body\":\"Ein einziges Paket aus zwei Quellen:\\n\\n* MTVehicles 2.5.9 - Fahrzeug-Texturen (Namespace minecraft)\\n* PaperTubes 2.0 - Rohrpost-Modelle und -Texturen (Namespace papertubes)\\n\\nSHA1: $SHA1\\nGroesse: $SIZE Byte\"}" \
       "$API/releases" >/dev/null
   fi
-  # Zwei Schritte: hochladen, dann die fertige Asset-URL als "browser_download_url".
-  UPLOAD_URL="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$API/releases/tags/$TAG" \
-    | "$PY" -c "import json,sys;d=json.load(sys.stdin);print([a['url'] for a in d['assets'] if a['name']==sys.argv[1]][0])" "$(basename "$ZIP")" 2>/dev/null || true)"
-  if [ -z "$UPLOAD_URL" ]; then
-    UPLOAD_URL="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$API/releases" \
-      | "$PY" -c "import json,sys;d=json.load(sys.stdin);print([a['upload_url'] for a in d if a['tag_name']==sys.argv[1]][0])" "$TAG")"
-    UPLOAD_URL="${UPLOAD_URL%\{\}}"
-    curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/zip" \
-      --data-binary "@$ZIP" "$UPLOAD_URL?name=$(basename "$ZIP")" >/dev/null
-  else
-    log "Asset $(basename "$ZIP") existiert bereits"
+  # Vorhandenen Anhang ersetzen, damit SHA1 und Datei zusammenpassen.
+  EXISTING_ASSET="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$API/releases/tags/$TAG" \
+    | "$PY" -c "import json,sys;d=json.load(sys.stdin);a=[x['url'] for x in d['assets'] if x['name']==sys.argv[1]];print(a[0] if a else '')" "$ZIP_NAME")"
+  if [ -n "$EXISTING_ASSET" ]; then
+    log "Asset $ZIP_NAME existiert, ersetze den Anhang"
+    curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$EXISTING_ASSET" >/dev/null
   fi
+  UPLOAD_URL="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$API/releases" \
+    | "$PY" -c "import json,sys;d=json.load(sys.stdin);print([a['upload_url'] for a in d if a['tag_name']==sys.argv[1]][0])" "$TAG")"
+  UPLOAD_URL="${UPLOAD_URL%\{\}}"
+  curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/zip" \
+    --data-binary "@$ZIP" "$UPLOAD_URL?name=$ZIP_NAME" >/dev/null
 fi
 log "Release: $RELEASE_URL"
 
